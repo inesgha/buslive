@@ -4,6 +4,7 @@ node_modules/
 # Builds
 dist/
 build/
+.next/
 *.tsbuildinfo
 
 # Tests
@@ -11,6 +12,7 @@ coverage/
 
 # Client Prisma généré (recréé par « pnpm install » / « prisma generate »)
 apps/api/src/generated/
+apps/web-backend/src/generated/
 
 # Secrets : seuls les fichiers .env.example sont versionnés
 .env
@@ -24,9 +26,12 @@ secrets/
 google-services.json
 GoogleService-Info.plist
 
+# Fichiers de types générés (Expo, Next.js)
+expo-env.d.ts
+next-env.d.ts
+
 # Expo / React Native
 .expo/
-expo-env.d.ts
 web-build/
 .metro-health-check*
 .kotlin/

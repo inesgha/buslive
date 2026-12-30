@@ -7,13 +7,26 @@ dans le bus partage sa position, qui devient la position du bus pour tout le
 monde. Les passagers peuvent aussi signaler un bus qui n'est pas venu, un bus
 plein, un retard, etc. Lancement à Mahdia et Ksour Essef.
 
+## Démo en ligne
+
+| Application      | URL                                                  |
+| ---------------- | ---------------------------------------------------- |
+| Web (Next.js)    | https://buslive-web.vercel.app                       |
+| API web (NestJS) | https://buslive-web-backend.vercel.app/api/v1/health |
+
+Comptes du seed : `demo@buslive.app` (ADMIN) et `user@buslive.app` (USER),
+mot de passe `Demo1234`. Les deux projets Vercel se déploient depuis `main`
+(root directories `apps/web-frontend` et `apps/web-backend`).
+
 ## Structure
 
 ```
 apps/
-  api/       API NestJS + Prisma + PostGIS + Socket.io
-  mobile/    App React Native (Expo)
-  admin/     Tableau de bord React + Vite
+  api/           API NestJS + Prisma + PostGIS + Socket.io
+  web-backend/   API web NestJS + Prisma + Neon (serverless Vercel)
+  web-frontend/  Application web Next.js (bus en direct, partage, signalements)
+  mobile/        App React Native (Expo)
+  admin/         Tableau de bord React + Vite
 packages/
   shared/    Types et schémas zod partagés
 docker/      Scripts d'initialisation de la base (développement)
@@ -129,22 +142,24 @@ charge : [docs/SECURITE.md](docs/SECURITE.md) ; import des vraies lignes :
 
 ## Commandes utiles
 
-| Commande             | Effet                                                  |
-| -------------------- | ------------------------------------------------------ |
-| `pnpm build`         | Compile les packages                                   |
-| `pnpm typecheck`     | Vérifie les types TypeScript                           |
-| `pnpm test`          | Lance les tests unitaires Jest                         |
-| `pnpm test:e2e`      | Lance les tests de bout en bout (base démarrée)        |
-| `pnpm test:coverage` | Couverture avec seuils (shared, et e2e de l'API)       |
-| `pnpm dev:api`       | Lance l'API avec rechargement automatique              |
-| `pnpm dev:mobile`    | Lance l'app mobile (Expo, QR code pour Expo Go)        |
-| `pnpm dev:admin`     | Lance le tableau de bord admin (Vite, port 5173)       |
-| `pnpm lint`          | Analyse le code avec ESLint (`lint:fix` pour corriger) |
-| `pnpm format`        | Formate le code avec Prettier                          |
-| `pnpm db:up`         | Démarre PostgreSQL + PostGIS                           |
-| `pnpm db:psql`       | Ouvre une console SQL                                  |
-| `pnpm db:logs`       | Affiche les logs de la base                            |
-| `pnpm db:down`       | Arrête les conteneurs (les données sont conservées)    |
+| Commande               | Effet                                                  |
+| ---------------------- | ------------------------------------------------------ |
+| `pnpm build`           | Compile les packages                                   |
+| `pnpm typecheck`       | Vérifie les types TypeScript                           |
+| `pnpm test`            | Lance les tests unitaires Jest                         |
+| `pnpm test:e2e`        | Lance les tests de bout en bout (base démarrée)        |
+| `pnpm test:coverage`   | Couverture avec seuils (shared, et e2e de l'API)       |
+| `pnpm dev:api`         | Lance l'API avec rechargement automatique              |
+| `pnpm dev:mobile`      | Lance l'app mobile (Expo, QR code pour Expo Go)        |
+| `pnpm dev:admin`       | Lance le tableau de bord admin (Vite, port 5173)       |
+| `pnpm dev:web-backend` | Lance l'API web NestJS (port 3000)                     |
+| `pnpm dev:web`         | Lance l'application web Next.js (port 3001)            |
+| `pnpm lint`            | Analyse le code avec ESLint (`lint:fix` pour corriger) |
+| `pnpm format`          | Formate le code avec Prettier                          |
+| `pnpm db:up`           | Démarre PostgreSQL + PostGIS                           |
+| `pnpm db:psql`         | Ouvre une console SQL                                  |
+| `pnpm db:logs`         | Affiche les logs de la base                            |
+| `pnpm db:down`         | Arrête les conteneurs (les données sont conservées)    |
 
 Interface web de la base (optionnelle) :
 `docker compose --profile tools up -d` puis <http://localhost:8080>

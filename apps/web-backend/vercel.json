@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "cd ../.. && pnpm build:shared && pnpm --filter @buslive/web-backend exec prisma db push && pnpm --filter @buslive/web-backend run db:seed && pnpm --filter @buslive/web-backend run build:vercel",
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/health",
+      "destination": "/api/v1/health"
+    }
+  ]
+}

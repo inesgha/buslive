@@ -1,0 +1,424 @@
+// Schéma du backend web de BusLive (démo serverless, Vercel + Neon).
+//
+// Différences avec le backend mobile (apps/api) :
+//  - PAS de PostGIS : les tracés sont du GeoJSON stocké en JSON, et les calculs
+//    géographiques (arrêts proches, projection du bus) se font côté application
+//    avec @turf/turf / la géométrie pure de @buslive/shared.
+//  - PAS de Socket.io : le « temps réel » est un simple rafraîchissement REST
+//    (l'app web interroge GET /live/lines/:id/vehicles toutes les quelques secondes).
+//  - État EN BASE, pas en mémoire : les fonctions serverless (Vercel) n'ont pas
+//    de mémoire persistée entre deux appels, donc le suivi des bus en direct
+//    lit/écrit les positions dans Neon à chaque requête.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  // NestJS tourne en CommonJS.
+  moduleFormat        = "cjs"
+  // Imports internes en « .js » : sinon Prisma le déduit du tsconfig, absent
+  // quand le client est généré pendant « pnpm install ».
+  importFileExtension = "js"
+}
+
+// La connexion (DATABASE_URL) est définie dans prisma.config.ts — Prisma 7
+// n'accepte plus « url = env(...) » dans le schéma.
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum Locale {
+  fr
+  ar
+}
+
+enum ModerationStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  ARCHIVED
+}
+
+enum LineType {
+  URBAN
+  SUBURBAN
+  INTERCITY
+}
+
+enum Direction {
+  OUTBOUND
+  INBOUND
+}
+
+enum LiveSessionStatus {
+  ACTIVE
+  ENDED
+}
+
+enum LiveSessionEndReason {
+  USER
+  TERMINUS
+  INACTIVE
+  MAX_DURATION
+  REPLACED
+}
+
+enum ReportType {
+  NOT_CAME
+  PASSED
+  FULL
+  DELAYED
+  BREAKDOWN
+  STOP_MOVED
+}
+
+enum ReportStatus {
+  ACTIVE
+  CONFIRMED
+  REJECTED
+  EXPIRED
+}
+
+enum VoteValue {
+  CONFIRM
+  DENY
+}
+
+enum VoteSource {
+  USER
+  LIVE
+}
+
+enum TrustEventReason {
+  REPORT_CONFIRMED
+  REPORT_REJECTED
+  VOTE_CORRECT
+  VOTE_WRONG
+  SHARING_COMPLETED
+  STOP_APPROVED
+}
+
+model User {
+  id                    String    @id @default(uuid()) @db.Uuid
+  email                 String    @unique
+  passwordHash          String    @map("password_hash")
+  displayName           String    @map("display_name")
+  role                  Role      @default(USER)
+  locale                Locale    @default(fr)
+  trustScore            Int       @default(0) @map("trust_score")
+  notifyReportOutcome   Boolean   @default(true) @map("notify_report_outcome")
+  suspendedAt           DateTime? @map("suspended_at") @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  refreshTokens RefreshToken[]
+  liveSessions  LiveSession[]
+  reports       Report[]
+  reportVotes   ReportVote[]
+  trustEvents   TrustEvent[]
+  favoriteLines FavoriteLine[]
+  favoriteStops FavoriteStop[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  tokenHash  String   @unique @map("token_hash")
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  lastUsedAt DateTime @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Governorate {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  nameFr    String   @map("name_fr")
+  nameAr    String   @map("name_ar")
+  isActive  Boolean  @default(false) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  localities Locality[]
+  lines      Line[]
+  stops      Stop[]
+
+  @@map("governorates")
+}
+
+model Locality {
+  id            String  @id @default(uuid()) @db.Uuid
+  code          String  @unique
+  governorateId String  @map("governorate_id") @db.Uuid
+  nameFr        String  @map("name_fr")
+  nameAr        String  @map("name_ar")
+
+  governorate Governorate @relation(fields: [governorateId], references: [id], onDelete: Restrict)
+  stops       Stop[]
+
+  @@index([governorateId])
+  @@map("localities")
+}
+
+model Operator {
+  id    String @id @default(uuid()) @db.Uuid
+  code  String @unique
+  name  String
+
+  lines Line[]
+
+  @@map("operators")
+}
+
+model Line {
+  id            String           @id @default(uuid()) @db.Uuid
+  code          String
+  governorateId String           @map("governorate_id") @db.Uuid
+  operatorId    String?          @map("operator_id") @db.Uuid
+  nameFr        String           @map("name_fr")
+  nameAr        String           @map("name_ar")
+  type          LineType
+  color         String
+  status        ModerationStatus @default(PENDING)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  governorate  Governorate      @relation(fields: [governorateId], references: [id], onDelete: Restrict)
+  operator     Operator?        @relation(fields: [operatorId], references: [id], onDelete: SetNull)
+  directions   LineDirection[]
+  liveSessions LiveSession[]
+  reports      Report[]
+  favoritedBy  FavoriteLine[]
+
+  @@unique([governorateId, code])
+  @@index([status])
+  @@map("lines")
+}
+
+model LineDirection {
+  id         String   @id @default(uuid()) @db.Uuid
+  lineId     String   @map("line_id") @db.Uuid
+  direction  Direction
+  headsignFr String   @map("headsign_fr")
+  headsignAr String   @map("headsign_ar")
+  /// Tracé du parcours en GeoJSON ([[lng, lat], ...]), stocké en JSON (pas de PostGIS).
+  shape      Json?
+
+  line        Line           @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  stops       LineStop[]
+  departures  Departure[]
+  liveSessions LiveSession[]
+  reports     Report[]
+
+  @@unique([lineId, direction])
+  @@map("line_directions")
+}
+
+model Stop {
+  id            String           @id @default(uuid()) @db.Uuid
+  code          String           @unique
+  governorateId String           @map("governorate_id") @db.Uuid
+  localityId    String?          @map("locality_id") @db.Uuid
+  nameFr        String           @map("name_fr")
+  nameAr        String           @map("name_ar")
+  latitude      Float
+  longitude     Float
+  status        ModerationStatus @default(PENDING)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  governorate  Governorate  @relation(fields: [governorateId], references: [id], onDelete: Restrict)
+  locality     Locality?    @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  lineStops    LineStop[]
+  reports      Report[]
+  favoritedBy  FavoriteStop[]
+
+  @@index([governorateId, status])
+  @@map("stops")
+}
+
+model LineStop {
+  directionId      String @map("direction_id") @db.Uuid
+  sequence         Int
+  stopId           String @map("stop_id") @db.Uuid
+  minutesFromStart Int    @map("minutes_from_start")
+
+  direction LineDirection @relation(fields: [directionId], references: [id], onDelete: Cascade)
+  stop      Stop          @relation(fields: [stopId], references: [id], onDelete: Restrict)
+
+  @@id([directionId, sequence])
+  @@index([stopId])
+  @@map("line_stops")
+}
+
+model ServiceCalendar {
+  id        String    @id @default(uuid()) @db.Uuid
+  code      String    @unique
+  nameFr    String    @map("name_fr")
+  nameAr    String    @map("name_ar")
+  monday    Boolean   @default(false)
+  tuesday   Boolean   @default(false)
+  wednesday Boolean   @default(false)
+  thursday  Boolean   @default(false)
+  friday    Boolean   @default(false)
+  saturday  Boolean   @default(false)
+  sunday    Boolean   @default(false)
+  startDate DateTime? @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
+  priority  Int       @default(0)
+
+  departures Departure[]
+
+  @@map("service_calendars")
+}
+
+model Departure {
+  id               String @id @default(uuid()) @db.Uuid
+  directionId      String @map("direction_id") @db.Uuid
+  calendarId       String @map("calendar_id") @db.Uuid
+  departureMinutes Int    @map("departure_minutes")
+
+  direction LineDirection   @relation(fields: [directionId], references: [id], onDelete: Cascade)
+  calendar  ServiceCalendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+
+  @@unique([directionId, calendarId, departureMinutes])
+  @@index([calendarId])
+  @@map("departures")
+}
+
+/// Partage de position « Je suis dans le bus ». En serverless, l'état est EN BASE :
+/// la dernière position acceptée est lue à chaque appel de GET /live/lines/:id/vehicles.
+model LiveSession {
+  id                    String                @id @default(uuid()) @db.Uuid
+  userId                String                @map("user_id") @db.Uuid
+  lineId                String                @map("line_id") @db.Uuid
+  directionId           String                @map("direction_id") @db.Uuid
+  status                LiveSessionStatus     @default(ACTIVE)
+  endReason             LiveSessionEndReason? @map("end_reason")
+  startedAt             DateTime              @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt               DateTime?             @map("ended_at") @db.Timestamptz(3)
+  lastLatitude          Float?                @map("last_latitude")
+  lastLongitude         Float?                @map("last_longitude")
+  lastPositionAt        DateTime?             @map("last_position_at") @db.Timestamptz(3)
+  /// Avancement sur le parcours (m) et minutes, calculés à la dernière position acceptée.
+  lastDistanceAlongMeters Float?              @map("last_distance_along_meters")
+  lastProgressMinutes   Float?                @map("last_progress_minutes")
+  acceptedPositions     Int                   @default(0) @map("accepted_positions")
+  rejectedPositions     Int                   @default(0) @map("rejected_positions")
+  /// Jeton public (UUID) permettant de visualiser le partage sans connexion.
+  shareToken            String                @unique @map("share_token")
+  /// Libellé libre du partage (ex. « Bus de 8h », « Ligne scolaire »).
+  shareLabel            String?               @map("share_label")
+  /// Langue du partage (pour l'affichage public).
+  locale                Locale                @default(fr)
+  /// Nombre de positions hors-fenêtre refusées (anti-triche).
+  outOfWindowRefusals   Int                   @default(0) @map("out_of_window_refusals")
+
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  line      Line          @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  direction LineDirection @relation(fields: [directionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([lineId, status])
+  @@index([lastPositionAt])
+  @@map("live_sessions")
+}
+
+model Report {
+  id                     String       @id @default(uuid()) @db.Uuid
+  userId                 String?      @map("user_id") @db.Uuid
+  type                   ReportType
+  status                 ReportStatus @default(ACTIVE)
+  lineId                 String       @map("line_id") @db.Uuid
+  directionId            String?      @map("direction_id") @db.Uuid
+  stopId                 String?      @map("stop_id") @db.Uuid
+  serviceDate            DateTime?    @map("service_date") @db.Date
+  scheduledMinutes       Int?         @map("scheduled_minutes")
+  delayMinutes           Int?         @map("delay_minutes")
+  reporterDistanceMeters Int?         @map("reporter_distance_meters")
+  confirmWeight          Float        @default(1) @map("confirm_weight")
+  denyWeight             Float        @default(0) @map("deny_weight")
+  confirmCount           Int          @default(0) @map("confirm_count")
+  denyCount              Int          @default(0) @map("deny_count")
+  hidden                 Boolean      @default(false)
+  expiresAt              DateTime     @map("expires_at") @db.Timestamptz(3)
+  createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user      User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  line      Line           @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  direction LineDirection? @relation(fields: [directionId], references: [id], onDelete: Cascade)
+  stop      Stop?          @relation(fields: [stopId], references: [id], onDelete: Cascade)
+  votes     ReportVote[]
+  events    TrustEvent[]
+
+  @@index([lineId, status])
+  @@index([stopId, status])
+  @@index([status, expiresAt])
+  @@map("reports")
+}
+
+model ReportVote {
+  id        String     @id @default(uuid()) @db.Uuid
+  reportId  String     @map("report_id") @db.Uuid
+  userId    String?    @map("user_id") @db.Uuid
+  source    VoteSource @default(USER)
+  value     VoteValue
+  weight    Float
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([reportId, userId])
+  @@map("report_votes")
+}
+
+model TrustEvent {
+  id        String             @id @default(uuid()) @db.Uuid
+  userId    String             @map("user_id") @db.Uuid
+  delta     Int
+  reason    TrustEventReason
+  reportId  String?            @map("report_id") @db.Uuid
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report Report? @relation(fields: [reportId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("trust_events")
+}
+
+model FavoriteLine {
+  userId    String   @map("user_id") @db.Uuid
+  lineId    String   @map("line_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  line Line @relation(fields: [lineId], references: [id], onDelete: Cascade)
+
+  @@id([userId, lineId])
+  @@map("favorite_lines")
+}
+
+model FavoriteStop {
+  userId    String   @map("user_id") @db.Uuid
+  stopId    String   @map("stop_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stop Stop @relation(fields: [stopId], references: [id], onDelete: Cascade)
+
+  @@id([userId, stopId])
+  @@map("favorite_stops")
+}

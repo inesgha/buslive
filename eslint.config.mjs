@@ -13,6 +13,7 @@ export default defineConfig(
       '**/node_modules/**',
       '**/dist/**',
       '**/build/**',
+      '**/.next/**',
       '**/coverage/**',
       '**/.expo/**',
       '**/android/**',
@@ -49,7 +50,7 @@ export default defineConfig(
     // API NestJS : l'injection de dépendances lit les types des paramètres de
     // constructeur à l'exécution (emitDecoratorMetadata). Ces options empêchent
     // ESLint de transformer ces imports en « import type », ce qui casserait l'API.
-    files: ['apps/api/**/*.ts'],
+    files: ['apps/{api,web-backend}/**/*.ts'],
     languageOptions: {
       parserOptions: {
         emitDecoratorMetadata: true,
@@ -70,6 +71,14 @@ export default defineConfig(
     // Tableau de bord web (React + Vite) : règles des hooks React et variables
     // globales du navigateur.
     files: ['apps/admin/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat.recommended],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+  },
+  {
+    // Application web (Next.js) : règles des hooks React et globals navigateur.
+    files: ['apps/web-frontend/**/*.{ts,tsx}'],
     extends: [reactHooks.configs.flat.recommended],
     languageOptions: {
       globals: { ...globals.browser },

@@ -2674,3 +2674,92 @@ Expo Go. Branche `fix/essai-telephone`, un commit par point.
   Play », étape 1) et la déclarer dans les environnements `development`,
   `preview` et `production` d'EAS ; pour le build de développement, l'ajouter
   aussi dans `apps/mobile/.env.local`.
+
+---
+
+## Application web en ligne — adresses Vercel définitives (30/12/2026)
+
+### Ce qui a été fait et pourquoi
+
+- **Deux projets Vercel** déployés depuis `main` : `buslive-web` (Next.js,
+  root `apps/web-frontend`) et `buslive-web-backend` (NestJS, root
+  `apps/web-backend`, schéma poussé et données de démo réinsérées à chaque
+  build).
+- **Adresses** : https://buslive-web.vercel.app pour l'application et
+  https://buslive-web-backend.vercel.app pour l'API. `buslive.vercel.app`
+  n'était pas libre (sous-domaine `*.vercel.app` déjà pris par un autre
+  compte) : le projet frontend a été **renommé** en `buslive-web`.
+- **Renommer un projet Vercel ne renomme pas son alias** : l'ancienne adresse
+  `buslive-web-frontend.vercel.app` restait attachée. Elle a été retirée du
+  projet et `buslive-web.vercel.app` ajouté explicitement comme domaine.
+- **`FRONTEND_URL` du backend** pointe maintenant sur la nouvelle adresse (les
+  liens `/share/:token` l'utilisent) ; la variable est lue au démarrage de la
+  fonction, donc le backend a été redéployé pour la prendre en compte.
+
+### Comment le vérifier
+
+- `https://buslive-web-backend.vercel.app/api/v1/health` répond `ok`.
+- La page d'accueil de https://buslive-web.vercel.app liste les lignes et
+  https://buslive-web.vercel.app/lines/1 affiche le détail ; connexion avec
+  `demo@buslive.app` / `Demo1234`.
+- Les comptes de démo : `demo@buslive.app` (ADMIN), `user@buslive.app` (USER).
+
+### Fichiers
+
+`README.md` (section « Démo en ligne »), `apps/web-frontend/README.md`,
+`apps/web-backend/README.md`, `JOURNAL.md`.
+
+---
+
+## API web réparée sur Vercel — preset abandonné, bundle CommonJS (30/12/2026)
+
+### Symptôme
+
+Toutes les routes de l'API renvoyaient `500 FUNCTION_INVOCATION_FAILED`
+(« A server error has occurred »), donc la connexion échouait et le navigateur
+n'affichait qu'une erreur CORS.
+
+### Causes réelles, dans l'ordre où elles ont été levées
+
+1. **Deployment Protection** : les domaines `*-alpha-pixel-projects.vercel.app`
+   sont protégés (302 vers `vercel.com/sso-api`). Les appels passeront
+   désormais uniquement par les domaines publics.
+2. **Preset « NestJS » inutilisable** : il génère sa propre entrée `listen()` et
+   ignorait notre export (même un handler statique renvoyait 500). Remplacé par
+   une fonction explicite `api/index.ts`.
+3. **`framework: null` sans dossier de sortie** : le build échouait en
+   `STATIC_BUILD_NO_OUT_DIR` ; d'où `apps/web-backend/public/robots.txt`.
+4. **Catch-all non supporté hors Next.js** : `api/[...path].ts` ne couvrait
+   qu'un segment (`^/api/([^/]+)$`), tout `/api/v1/…` tombait en 404. La
+   fonction est devenue `api/index.ts`, et `vercel.json` réécrit
+   `/api/(.*)` → `/api` (l'URL d'origine est conservée).
+5. **Cause principale** : Nest 12 ne publie que de l'**ESM**
+   (`@nestjs/common`, `core`, `config`, `jwt`, `platform-express`) et le
+   runtime Vercel refuse `require()` d'un module ESM. `nest build` compile donc
+   en CommonJS (métadonnées de décorateurs comprises), puis `build:serverless`
+   (esbuild) regroupe tout dans `dist/serverless.bundle.js` en CJS ; `pg`,
+   `@prisma/*` et `argon2` restent externes.
+6. **CORS** : `CORS_ORIGINS` n'était pas défini, donc `origin: false` bloquait
+   le navigateur. La variable est maintenant définie et le backend retombe sur
+   `FRONTEND_URL` si elle est vide.
+
+### Ce qui a permis de trouver la cause
+
+Vercel masque les erreurs d'exécution derrière un 500 générique et ne donne que
+les logs de build. La fonction attrape désormais son erreur de démarrage et la
+renvoie en JSON (`BOOT_FAILED`, message, version de Node, début de pile) : c'est
+ce qui a rendu le message `require() of ES Module … not supported` lisible.
+
+### Comment le vérifier
+
+- `https://buslive-web-backend.vercel.app/api/v1/health/live` → `{"status":"ok","database":true}`
+- `GET /api/v1/network/lines` → liste JSON des lignes
+- `POST /api/v1/auth/login` avec `demo@buslive.app` / `Demo1234` → 200 + tokens
+- `https://buslive-web.vercel.app/login` → la connexion aboutit depuis le navigateur.
+
+### Fichiers
+
+`apps/web-backend/api/index.ts`, `apps/web-backend/src/serverless.ts`,
+`apps/web-backend/src/app-server.ts`, `apps/web-backend/vercel.json`,
+`apps/web-backend/package.json` (`build:serverless`, `build:vercel`),
+`apps/web-backend/public/robots.txt`.
