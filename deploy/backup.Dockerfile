@@ -13,7 +13,7 @@
 # Utilisateur : root, comme toute image postgres lancée sans son script de démarrage.
 # Il lit la clé privée montée en lecture seule (restore.sh) et écrit les sauvegardes
 # dans /backups (fichiers 0644).
-FROM postgres:17-trixie
+FROM postgres:19-trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends age \
     && rm -rf /var/lib/apt/lists/*
